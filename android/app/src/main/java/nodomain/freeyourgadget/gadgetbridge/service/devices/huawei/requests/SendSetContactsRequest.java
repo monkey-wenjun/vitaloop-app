@@ -16,6 +16,8 @@ public class SendSetContactsRequest extends Request {
 
     private final ArrayList<? extends Contact> contacts;
     int maxCount;
+    /** 手表是否接受本次联系人写入；给上层判断"同步成功"用。 */
+    public boolean isOk;
 
     public SendSetContactsRequest(IHuaweiSupport support,ArrayList<? extends Contact> contacts, int maxCount) {
         super(support);
@@ -37,7 +39,8 @@ public class SendSetContactsRequest extends Request {
     @Override
     protected void processResponse() {
         if (receivedPacket instanceof Contacts.ContactsSet.Response) {
-            if (((Contacts.ContactsSet.Response) receivedPacket).isOk) {
+            isOk = ((Contacts.ContactsSet.Response) receivedPacket).isOk;
+            if (isOk) {
                 LOG.debug("Contacts set");
             } else {
                 LOG.warn("Error set contacts");

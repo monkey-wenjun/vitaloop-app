@@ -1777,7 +1777,7 @@ class VitaloopWatchManager private constructor(private val appContext: Context) 
         }, "VitaloopAppDelete").apply { isDaemon = true; start() }
     }
 
-    fun syncContactsToWatch() {
+    fun syncContactsToWatch(auto: Boolean = false) {
         val generation = beginTool("同步联系人") ?: return
         Thread({
             try {
@@ -1792,25 +1792,35 @@ class VitaloopWatchManager private constructor(private val appContext: Context) 
                             return
                         }
                         try {
-                            SendSetContactsRequest(
+                            val req = SendSetContactsRequest(
                                 this@VitaloopWatchManager,
                                 ArrayList(contacts),
                                 maxContactsCount.coerceAtLeast(contacts.size)
-                            ).let {
-                                it.setupTimeoutUntilNext(15_000)
-                                it.setFinalizeReq(object : Request.RequestCallback() {
-                                    override fun call() {
+                            )
+                            req.setupTimeoutUntilNext(15_000)
+                            req.setFinalizeReq(object : Request.RequestCallback() {
+                                override fun call() {
+                                    if (req.isOk) {
+                                        watchPrefs().edit()
+                                            .putLong("contacts_sync_at", System.currentTimeMillis())
+                                            .putLong("contacts_updated_stamp", contactsLastUpdated())
+                                            .putInt("contacts_sync_count", contacts.size)
+                                            .apply()
                                         setToolMessage("联系人已同步到手表：${contacts.size} 个")
-                                        endTool(generation)
+                                        addLog("联系人已同步到手表：${contacts.size} 个")
+                                    } else {
+                                        setToolMessage("手表拒绝了联系人同步（容量 ${maxContactsCount}）")
+                                        addLog("手表拒绝联系人同步，容量 ${maxContactsCount}")
                                     }
+                                    endTool(generation)
+                                }
 
-                                    override fun handleException(e: Request.ResponseParseException) {
-                                        setToolMessage("联系人同步失败：${e.message}")
-                                        endTool(generation)
-                                    }
-                                })
-                                it.doPerform()
-                            }
+                                override fun handleException(e: Request.ResponseParseException) {
+                                    setToolMessage("联系人同步失败：${e.message}")
+                                    endTool(generation)
+                                }
+                            })
+                            req.doPerform()
                         } catch (e: Exception) {
                             setToolMessage("联系人同步失败：${e.message}")
                             endTool(generation)
@@ -1830,41 +1840,140 @@ class VitaloopWatchManager private constructor(private val appContext: Context) 
         }, "VitaloopContacts").apply { isDaemon = true; start() }
     }
 
-    private fun readPhoneContacts(limit: Int): List<Contact> {
-        val result = ArrayList<Contact>()
+    /** 连接就绪后按需自动同步：联系人变过或距上次超过 7 天。 */
+    private fun maybeAutoSyncContacts() {
         try {
-            val uri = ContactsContract.CommonDataKinds.Phone.CONTENT_URI
-            val projection = arrayOf(
-                ContactsContract.CommonDataKinds.Phone.CONTACT_ID,
-                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
-                ContactsContract.CommonDataKinds.Phone.NUMBER,
-            )
-            appContext.contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
-                val idIdx = cursor.getColumnIndexOrThrow(
-                    ContactsContract.CommonDataKinds.Phone.CONTACT_ID
-                )
-                val nameIdx = cursor.getColumnIndexOrThrow(
-                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME
-                )
-                val numberIdx = cursor.getColumnIndexOrThrow(
-                    ContactsContract.CommonDataKinds.Phone.NUMBER
-                )
-                while (cursor.moveToNext() && result.size < limit.coerceAtMost(maxContactsCount.coerceAtLeast(20))) {
-                    val id = cursor.getString(idIdx) ?: continue
-                    val name = cursor.getString(nameIdx)?.trim() ?: continue
-                    val number = cursor.getString(numberIdx)?.trim() ?: continue
-                    if (name.isBlank() || number.isBlank()) continue
-                    result.add(object : Contact {
-                        override fun getContactId(): String = id
-                        override fun getName(): String = name
-                        override fun getNumber(): String = number
-                    })
+            if (maxContactsCount <= 0) return
+            val prefs = watchPrefs()
+            val lastAt = prefs.getLong("contacts_sync_at", 0L)
+            val lastStamp = prefs.getLong("contacts_updated_stamp", 0L)
+            val stamp = contactsLastUpdated()
+            val stale = System.currentTimeMillis() - lastAt > 7L * 24 * 3600 * 1000
+            if (!stale && stamp > 0L && stamp <= lastStamp) return
+            syncContactsToWatch(auto = true)
+        } catch (e: Exception) {
+            FileLogger.e(TAG, "自动同步联系人失败", e)
+        }
+    }
+
+    /** 通讯录最后修改时间；用于判断是否需要重新同步。 */
+    private fun contactsLastUpdated(): Long = try {
+        appContext.contentResolver.query(
+            ContactsContract.Contacts.CONTENT_URI,
+            arrayOf(ContactsContract.Contacts.CONTACT_LAST_UPDATED_TIMESTAMP),
+            null,
+            null,
+            null,
+        )?.use { cursor ->
+            var max = 0L
+            while (cursor.moveToNext()) {
+                if (!cursor.isNull(0)) max = maxOf(max, cursor.getLong(0))
+            }
+            max
+        } ?: 0L
+    } catch (_: Exception) {
+        0L
+    }
+
+    private data class ContactRow(
+        val id: String,
+        val name: String,
+        val number: String,
+        val starred: Boolean,
+        val frequency: Int,
+    )
+
+    /** 归一化号码用于去重与通话频次匹配（去掉 +86 / 0086 前缀）。 */
+    private fun normalizePhoneNumber(raw: String?): String {
+        var digits = raw.orEmpty().filter { it.isDigit() }
+        if (digits.startsWith("0086")) digits = digits.substring(4)
+        else if (digits.startsWith("86") && digits.length > 11) digits = digits.substring(2)
+        return digits
+    }
+
+    /**
+     * 手表容量通常很小（默认 20），不能按通讯录默认顺序取前 N 个——那样大概率
+     * 不含真正会打进来的联系人。这里按「星标 > 近 90 天通话频次 > 姓名」排序，
+     * 优先把手表用得到的名字同步过去。
+     */
+    private fun readPhoneContacts(limit: Int): List<Contact> {
+        val cap = limit.coerceAtLeast(1)
+
+        val starred = HashSet<String>()
+        runCatching {
+            appContext.contentResolver.query(
+                ContactsContract.Contacts.CONTENT_URI,
+                arrayOf(ContactsContract.Contacts._ID),
+                "${ContactsContract.Contacts.STARRED}=1",
+                null,
+                null,
+            )?.use { cursor ->
+                while (cursor.moveToNext()) cursor.getString(0)?.let { starred.add(it) }
+            }
+        }
+
+        val frequency = HashMap<String, Int>()
+        runCatching {
+            val since = System.currentTimeMillis() - 90L * 24 * 3600 * 1000
+            appContext.contentResolver.query(
+                CallLog.Calls.CONTENT_URI,
+                arrayOf(CallLog.Calls.NUMBER),
+                "${CallLog.Calls.DATE} >= ?",
+                arrayOf(since.toString()),
+                null,
+            )?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    val key = normalizePhoneNumber(cursor.getString(0))
+                    if (key.isNotEmpty()) frequency[key] = (frequency[key] ?: 0) + 1
                 }
             }
-        } catch (e: Exception) {
-            FileLogger.e(TAG, "读取联系人失败", e)
         }
-        return result
+
+        val rows = LinkedHashMap<String, ContactRow>()
+        runCatching {
+            appContext.contentResolver.query(
+                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                arrayOf(
+                    ContactsContract.CommonDataKinds.Phone.CONTACT_ID,
+                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                    ContactsContract.CommonDataKinds.Phone.NUMBER,
+                ),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    val id = cursor.getString(0) ?: continue
+                    val name = cursor.getString(1)?.trim().orEmpty()
+                    val number = cursor.getString(2)?.trim().orEmpty()
+                    if (name.isEmpty() || number.isEmpty()) continue
+                    val key = normalizePhoneNumber(number)
+                    if (key.isEmpty() || rows.containsKey(key)) continue
+                    rows[key] = ContactRow(
+                        id = id,
+                        name = name,
+                        number = number,
+                        starred = id in starred,
+                        frequency = frequency[key] ?: 0,
+                    )
+                }
+            }
+        }
+
+        return rows.values
+            .sortedWith(
+                compareByDescending<ContactRow> { it.starred }
+                    .thenByDescending { it.frequency }
+                    .thenBy { it.name }
+            )
+            .take(cap)
+            .map { row ->
+                object : Contact {
+                    override fun getContactId(): String = row.id
+                    override fun getName(): String = row.name
+                    override fun getNumber(): String = row.number
+                }
+            }
     }
 
     fun requestWatchfaces() {
@@ -2495,6 +2604,7 @@ class VitaloopWatchManager private constructor(private val appContext: Context) 
         if (isWeatherSyncEnabled()) syncWeather()
         workoutLiveTracker.onReady()
         startCallForwarding()
+        maybeAutoSyncContacts()
         // 自动心率/血氧/睡眠测量，保证手表端持续产生数据。
         // GetSettingRelatedRequest 必须排在前面：TruSleep 新版文件、GPS 直取等能力位
         // 都从它返回的设置里读，缺了它 supportsTruSleepNewSync() 永远是 false，
