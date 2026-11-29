@@ -1910,7 +1910,7 @@ class VitaloopWatchManager private constructor(private val appContext: Context) 
             )?.use { cursor ->
                 while (cursor.moveToNext()) cursor.getString(0)?.let { starred.add(it) }
             }
-        }
+        }.onFailure { FileLogger.e(TAG, "读取星标联系人失败", it) }
 
         val frequency = HashMap<String, Int>()
         runCatching {
@@ -1927,7 +1927,7 @@ class VitaloopWatchManager private constructor(private val appContext: Context) 
                     if (key.isNotEmpty()) frequency[key] = (frequency[key] ?: 0) + 1
                 }
             }
-        }
+        }.onFailure { FileLogger.e(TAG, "读取通话记录失败", it) }
 
         val rows = LinkedHashMap<String, ContactRow>()
         runCatching {
@@ -1958,8 +1958,9 @@ class VitaloopWatchManager private constructor(private val appContext: Context) 
                     )
                 }
             }
-        }
+        }.onFailure { FileLogger.e(TAG, "读取联系人失败", it) }
 
+        addLog("联系人候选=${rows.size}，手表容量=$cap")
         return rows.values
             .sortedWith(
                 compareByDescending<ContactRow> { it.starred }
