@@ -1792,10 +1792,28 @@ class VitaloopWatchManager private constructor(private val appContext: Context) 
                             return
                         }
                         try {
+                            val max = maxContactsCount.coerceAtLeast(contacts.size)
+                            // 先发一轮空槽，清掉手表上的旧联系人（含早期隐私层塞进去的假号码）。
+                            val clearReq = SendSetContactsRequest(
+                                this@VitaloopWatchManager,
+                                ArrayList(),
+                                max,
+                            )
+                            clearReq.setupTimeoutUntilNext(8_000)
+                            clearReq.setFinalizeReq(object : Request.RequestCallback() {
+                                override fun call() {
+                                    // 成功时框架会自动链到下面的真实写入
+                                }
+
+                                override fun handleException(e: Request.ResponseParseException) {
+                                    setToolMessage("清空旧联系人失败：${e.message}")
+                                    endTool(generation)
+                                }
+                            })
                             val req = SendSetContactsRequest(
                                 this@VitaloopWatchManager,
                                 ArrayList(contacts),
-                                maxContactsCount.coerceAtLeast(contacts.size)
+                                max,
                             )
                             req.setupTimeoutUntilNext(15_000)
                             req.setFinalizeReq(object : Request.RequestCallback() {
@@ -1820,7 +1838,8 @@ class VitaloopWatchManager private constructor(private val appContext: Context) 
                                     endTool(generation)
                                 }
                             })
-                            req.doPerform()
+                            clearReq.nextRequest(req)
+                            clearReq.doPerform()
                         } catch (e: Exception) {
                             setToolMessage("联系人同步失败：${e.message}")
                             endTool(generation)
@@ -1952,11 +1971,13 @@ class VitaloopWatchManager private constructor(private val appContext: Context) 
                     val number = cursor.getString(numberIdx)?.trim().orEmpty()
                     if (name.isEmpty() || number.isEmpty()) continue
                     val key = normalizePhoneNumber(number)
-                    if (key.isEmpty() || rows.containsKey(key)) continue
+                    // 手表对 +86 / 空格 / 横线 / "#" 这类号码经常匹配不上姓名，
+                    // 只发纯数字，并且过滤掉短号/服务号。
+                    if (key.length < 5 || rows.containsKey(key)) continue
                     rows[key] = ContactRow(
                         id = id,
                         name = name,
-                        number = number,
+                        number = key,
                         starred = id in starred,
                         frequency = frequency[key] ?: 0,
                     )

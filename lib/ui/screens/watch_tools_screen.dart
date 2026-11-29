@@ -59,6 +59,26 @@ class _WatchToolsScreenState extends State<WatchToolsScreen> {
         .showSnackBar(SnackBar(content: Text(message)));
   }
 
+  /// 同步联系人：先给即时反馈，再轮询工具消息，完成/失败都用 SnackBar 告诉用户。
+  Future<void> _syncContacts() async {
+    _toast('正在同步联系人…');
+    final ok = await bridge.syncContacts();
+    if (!ok) {
+      _toast('未授予联系人权限');
+      return;
+    }
+    for (var i = 0; i < 10; i++) {
+      await Future<void>.delayed(const Duration(seconds: 1));
+      await _refresh();
+      final msg = bridge.watchTools.value['message'];
+      if (msg is String && msg.contains('联系人') && mounted) {
+        _toast(msg);
+        return;
+      }
+    }
+    _toast('同步已发起，请稍后查看顶部状态');
+  }
+
   @override
   Widget build(BuildContext context) {
     final v = context.v;
@@ -159,10 +179,7 @@ class _WatchToolsScreenState extends State<WatchToolsScreen> {
                     value: '同步',
                     showChevron: true,
                     onTap: connected
-                        ? () => _run(() async {
-                            final ok = await bridge.syncContacts();
-                            if (!ok) _toast('未授予联系人权限');
-                          })
+                        ? () => _run(_syncContacts)
                         : null,
                   ),
                 ),
