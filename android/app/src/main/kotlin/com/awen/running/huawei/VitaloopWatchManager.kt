@@ -1942,10 +1942,14 @@ class VitaloopWatchManager private constructor(private val appContext: Context) 
                 null,
                 null,
             )?.use { cursor ->
+                val idIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.CONTACT_ID)
+                val nameIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
+                val numberIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
+                if (idIdx < 0 || nameIdx < 0 || numberIdx < 0) return@use
                 while (cursor.moveToNext()) {
-                    val id = cursor.getString(0) ?: continue
-                    val name = cursor.getString(1)?.trim().orEmpty()
-                    val number = cursor.getString(2)?.trim().orEmpty()
+                    val id = cursor.getString(idIdx) ?: continue
+                    val name = cursor.getString(nameIdx)?.trim().orEmpty()
+                    val number = cursor.getString(numberIdx)?.trim().orEmpty()
                     if (name.isEmpty() || number.isEmpty()) continue
                     val key = normalizePhoneNumber(number)
                     if (key.isEmpty() || rows.containsKey(key)) continue
