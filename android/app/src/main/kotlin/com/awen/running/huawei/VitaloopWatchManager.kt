@@ -1794,10 +1794,11 @@ class VitaloopWatchManager private constructor(private val appContext: Context) 
                         try {
                             val max = maxContactsCount.coerceAtLeast(contacts.size)
                             // 先发一轮空槽，清掉手表上的旧联系人（含早期隐私层塞进去的假号码）。
+                            // maxCount=0：发一个空的联系人集合，很多华为固件把它当“全清”。
                             val clearReq = SendSetContactsRequest(
                                 this@VitaloopWatchManager,
                                 ArrayList(),
-                                max,
+                                0,
                             )
                             clearReq.setupTimeoutUntilNext(8_000)
                             clearReq.setFinalizeReq(object : Request.RequestCallback() {
@@ -1810,9 +1811,19 @@ class VitaloopWatchManager private constructor(private val appContext: Context) 
                                     endTool(generation)
                                 }
                             })
+                            // 临时诊断：把第 1 个联系人换成 ASCII 名字，验证手表是否认姓名
+                            val probe = ArrayList(contacts)
+                            if (probe.isNotEmpty()) {
+                                probe[0] = object : Contact {
+                                    override fun getContactId(): String = "probe"
+                                    override fun getName(): String = "AAA"
+                                    override fun getNumber(): String = "13900000001"
+                                }
+                                addLog("联系人探针：AAA / 13900000001")
+                            }
                             val req = SendSetContactsRequest(
                                 this@VitaloopWatchManager,
-                                ArrayList(contacts),
+                                probe,
                                 max,
                             )
                             req.setupTimeoutUntilNext(15_000)
