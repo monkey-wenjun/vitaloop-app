@@ -2,9 +2,11 @@ package com.awen.running.huawei
 
 import android.app.Notification
 import android.content.ComponentName
+import android.content.Context
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import android.telephony.TelephonyManager
 import android.util.Log
 import com.awen.running.utils.FileLogger
 import nodomain.freeyourgadget.gadgetbridge.model.NotificationType
@@ -16,6 +18,8 @@ import nodomain.freeyourgadget.gadgetbridge.model.NotificationType
 class VitaloopNotificationListenerService : NotificationListenerService() {
     companion object {
         private const val TAG = "VitaloopNotify"
+        private const val DIALER_PACKAGE = "com.wenjun.aicallguard"
+        private val PHONE_NUMBER = Regex("""\+?\d[\d\s-]{4,}\d""")
         private val BLOCKED_PACKAGES = setOf(
             // 领克车况提醒属于车辆状态，不往手表转发。
             "com.awen.lynkcar",
@@ -33,8 +37,19 @@ class VitaloopNotificationListenerService : NotificationListenerService() {
         }
     }
 
+    private var lastCallNumber: String? = null
+    private var lastCallAt = 0L
+
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         super.onNotificationPosted(sbn)
+        // 来电：拨号器（aicallguard）的通知正文末尾带准确号码。
+        // 必须在 isOngoing 过滤之前处理——来电通知是常驻通知。
+        if (sbn.packageName == DIALER_PACKAGE &&
+            sbn.notification?.category == Notification.CATEGORY_CALL
+        ) {
+            handleIncomingCallNotification(sbn)
+            return
+        }
         if (sbn.isOngoing || sbn.packageName == packageName) return
         if (sbn.packageName in BLOCKED_PACKAGES) return
         if (sbn.notification?.category in setOf(
@@ -76,6 +91,44 @@ class VitaloopNotificationListenerService : NotificationListenerService() {
             FileLogger.i(TAG, "通知转发: ${sbn.packageName} $title")
         } catch (e: Exception) {
             Log.e(TAG, "通知解析失败", e)
+        }
+    }
+
+    /**
+     * 从拨号器的来电通知里取准确号码。
+     * 通话结束（通知被撤掉）时清掉手表上的来电通知。
+     */
+    private fun handleIncomingCallNotification(sbn: StatusBarNotification) {
+        if (!isRinging()) return
+        val extras = sbn.notification?.extras ?: return
+        val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
+            ?: extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
+        val number = PHONE_NUMBER.findAll(text.orEmpty()).lastOrNull()?.value
+            ?.replace(" ", "")
+            ?.replace("-", "")
+            ?: return
+        val now = System.currentTimeMillis()
+        if (number == lastCallNumber && now - lastCallAt < 30_000L) return
+        lastCallNumber = number
+        lastCallAt = now
+        VitaloopWatchManager.shared?.pushIncomingCall(number)
+        FileLogger.i(TAG, "来电号码(拨号器): $number")
+    }
+
+    private fun isRinging(): Boolean = try {
+        val tm = getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+        tm?.callState == TelephonyManager.CALL_STATE_RINGING
+    } catch (_: SecurityException) {
+        false
+    }
+
+    override fun onNotificationRemoved(sbn: StatusBarNotification) {
+        super.onNotificationRemoved(sbn)
+        if (sbn.packageName == DIALER_PACKAGE &&
+            sbn.notification?.category == Notification.CATEGORY_CALL
+        ) {
+            lastCallNumber = null
+            VitaloopWatchManager.shared?.clearNotification()
         }
     }
 }

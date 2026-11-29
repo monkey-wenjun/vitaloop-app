@@ -4368,9 +4368,10 @@ class VitaloopWatchManager private constructor(private val appContext: Context) 
                 fun handleCallState(state: Int, phoneNumber: String?) {
                     when (state) {
                         TelephonyManager.CALL_STATE_RINGING -> {
+                            // 响铃时 CallLog 里通常还是「上一通」，取不到本次号码；
+                            // 来电推送改由 aicallguard（系统拨号/来电筛选）广播准确号码，
+                            // 见 com.awen.running.huawei.IncomingCallReceiver。
                             callRinging = true
-                            val name = phoneNumber?.let { lookupContactName(it) }
-                            pushCallNotification(name ?: phoneNumber)
                         }
                         TelephonyManager.CALL_STATE_IDLE -> {
                             if (callRinging) {
@@ -4451,6 +4452,14 @@ class VitaloopWatchManager private constructor(private val appContext: Context) 
     } catch (e: Exception) {
         FileLogger.e(TAG, "联系人姓名查询失败", e)
         null
+    }
+
+    /** 由 aicallguard 的来电广播触发：号码准确，再做联系人解析后推给手表。 */
+    fun pushIncomingCall(number: String) {
+        val n = number.trim()
+        if (n.isEmpty()) return
+        val name = lookupContactName(n)
+        pushCallNotification(name ?: n)
     }
 
     private fun pushCallNotification(name: String?) {
