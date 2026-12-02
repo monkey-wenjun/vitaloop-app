@@ -285,6 +285,16 @@ Future<String> exportWorkoutGpx({required String id}) =>
 Future<String> exportWorkoutTcx({required String id}) =>
     RustLib.instance.api.crateApiHealthExportWorkoutTcx(id: id);
 
+/// 心率趋势：最近 `days` 天按 `bucket_minutes` 聚合的均值点。
+/// 日视图用原始采样，周/月/半年/年用它把点压到可读范围。
+Future<List<HrPoint>> getHeartRateTrend({
+  required PlatformInt64 days,
+  required PlatformInt64 bucketMinutes,
+}) => RustLib.instance.api.crateApiHealthGetHeartRateTrend(
+  days: days,
+  bucketMinutes: bucketMinutes,
+);
+
 Future<List<HrPoint>> getHeartRateSeries({required PlatformInt64 day}) =>
     RustLib.instance.api.crateApiHealthGetHeartRateSeries(day: day);
 

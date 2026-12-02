@@ -299,6 +299,12 @@ pub fn export_workout_tcx(id: String) -> Result<String> {
     store::export_tcx(&id)
 }
 
+/// 心率趋势：最近 `days` 天按 `bucket_minutes` 聚合的均值点。
+/// 日视图用原始采样，周/月/半年/年用它把点压到可读范围。
+pub fn get_heart_rate_trend(days: i64, bucket_minutes: i64) -> Result<Vec<HrPoint>> {
+    store::heart_rate_trend(days, bucket_minutes)
+}
+
 pub fn get_heart_rate_series(day: i64) -> Result<Vec<HrPoint>> {
     store::with_conn(|conn| {
         let start = store::date_of_epoch_day(day);

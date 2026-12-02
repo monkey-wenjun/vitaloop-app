@@ -3061,6 +3061,35 @@ fn exercise_minute_series(conn: &Connection, days: i64) -> Result<Vec<DailyPoint
     Ok(out)
 }
 
+/// 心率趋势：把窗口内所有采样按 `bucket_minutes` 聚合，返回每个桶的均值。
+///
+/// 桶从窗口起点（本地零点）对齐，年视图的 24h 桶才不会切在早上 8 点。
+/// 日视图直接画原始采样，不走这里；周/月/半年/年用它把几万个点压到
+/// 一两百个点，既保留活动/静息的日内起伏，又不会把图表压成一条日线。
+pub fn heart_rate_trend(days: i64, bucket_minutes: i64) -> Result<Vec<HrPoint>> {
+    with_conn(|conn| {
+        let days = days.clamp(1, 400);
+        let bucket_minutes = bucket_minutes.clamp(1, 1440);
+        let today = today_epoch_day();
+        let from = day_start_ms(today - days + 1);
+        let bucket_ms = bucket_minutes * 60_000;
+        let mut stmt = conn.prepare(
+            "SELECT ?1 + ((ts_ms - ?1) / ?2) * ?2 AS b,
+                    CAST(ROUND(AVG(bpm)) AS INTEGER)
+             FROM heart_rate_points
+             WHERE ts_ms >= ?1 AND bpm > 0
+             GROUP BY b ORDER BY b",
+        )?;
+        let rows = stmt.query_map(params![from, bucket_ms], |r| {
+            Ok(HrPoint {
+                timestamp_ms: r.get(0)?,
+                bpm: r.get(1)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    })
+}
+
 pub fn metric_detail(metric: &str, days: i64) -> Result<MetricDetail> {
     with_conn(|conn| {
         let today = today_epoch_day();
@@ -5081,6 +5110,40 @@ mod tests {
         assert_eq!(detail.latest, Some(77.0));
         assert_eq!(detail.updated_ms, Some(ts2));
         assert_eq!(detail.days.last().map(|p| p.value), Some(71.5));
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn heart_rate_trend_aggregates_into_aligned_buckets() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let path = std::env::temp_dir().join(format!(
+            "vitaloop-test-heart-trend-{}.db",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        open(path.to_str().unwrap()).unwrap();
+
+        let base = day_start_ms(today_epoch_day()) + 10 * 3_600_000;
+        with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO heart_rate_points(ts_ms, bpm) VALUES(?1, 60), (?2, 80), (?3, 100)",
+                params![
+                    base + 60_000,
+                    base + 10 * 60_000,
+                    base + 35 * 60_000
+                ],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+        let trend = heart_rate_trend(1, 30).unwrap();
+        assert_eq!(trend.len(), 2);
+        assert_eq!(trend[0].timestamp_ms, base);
+        assert_eq!(trend[0].bpm, 70);
+        assert_eq!(trend[1].timestamp_ms, base + 30 * 60_000);
+        assert_eq!(trend[1].bpm, 100);
 
         let _ = std::fs::remove_file(&path);
     }

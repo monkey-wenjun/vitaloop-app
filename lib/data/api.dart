@@ -575,6 +575,12 @@ class VitaloopApi {
   static Future<List<HrPoint>> heartRate(int day) =>
       rust.getHeartRateSeries(day: day);
 
+  /// 最近 [days] 天、按 [bucketMinutes] 聚合的心率均值点，用于周/月趋势。
+  static Future<List<HrPoint>> heartRateTrend({
+    required int days,
+    required int bucketMinutes,
+  }) => rust.getHeartRateTrend(days: days, bucketMinutes: bucketMinutes);
+
   static Future<HrvMetrics> calculateHrv(List<int> rrIntervals) =>
       rust.calculateHrv(rrIntervals: Int64List.fromList(rrIntervals));
 

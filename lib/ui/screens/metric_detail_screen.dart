@@ -56,6 +56,8 @@ class _MetricDetailScreenState extends State<MetricDetailScreen> {
 
   int _range = 2;
   late Future<MetricDetail> _future;
+  /// 心率周/月/半年/年视图的聚合点；日视图不用它，直接画原始采样。
+  List<HrPoint> _hrTrend = const [];
   List<BloodPressureEntry> _bp = const [];
   List<GlucoseEntry> _glucose = const [];
   List<WeightEntry> _weights = const [];
@@ -318,8 +320,35 @@ class _MetricDetailScreenState extends State<MetricDetailScreen> {
     });
   }
 
-  Future<MetricDetail> _load() =>
-      VitaloopApi.metricDetail(widget.metric, days: _days);
+  Future<MetricDetail> _load() async {
+    final detail = await VitaloopApi.metricDetail(widget.metric, days: _days);
+    if (widget.metric == 'heart_rate' && _range > 0) {
+      final bucket = _hrBucketMinutes(_range);
+      _hrTrend = await VitaloopApi.heartRateTrend(
+        days: _days,
+        bucketMinutes: bucket,
+      );
+    } else {
+      _hrTrend = const [];
+    }
+    return detail;
+  }
+
+  /// 心率周/月视图的聚合粒度：周 30 分钟、月 3 小时、半年 12 小时、年 1 天。
+  /// 一年按天也才 365 个点，比原来的「月均」细 30 倍，画得下也看得清。
+  static int _hrBucketMinutes(int range) => switch (range) {
+    1 => 30,
+    2 => 180,
+    3 => 720,
+    _ => 1440,
+  };
+
+  static String _hrBucketLabel(int range) => switch (range) {
+    1 => '30 分钟均值',
+    2 => '3 小时均值',
+    3 => '12 小时均值',
+    _ => '日均',
+  };
 
   void _setRange(int index) {
     if (index == _range) return;
@@ -1766,7 +1795,7 @@ class _MetricDetailScreenState extends State<MetricDetailScreen> {
                   const Spacer(),
                   Text(
                     detail.metric == 'heart_rate'
-                        ? '10 分钟均值 · ${points.length} 个点'
+                        ? '原始采样 · ${points.length} 个点'
                         : '${samples.length} 个采样',
                     style: VText.label.copyWith(color: v.muted),
                   ),
@@ -1808,6 +1837,9 @@ class _MetricDetailScreenState extends State<MetricDetailScreen> {
           ),
         ),
       ];
+    }
+    if (detail.metric == 'heart_rate') {
+      return _heartRateRangeSection(detail, accent);
     }
     final recordChart = _recordTrendSection();
     if (recordChart.isNotEmpty) return recordChart;
@@ -1946,6 +1978,79 @@ class _MetricDetailScreenState extends State<MetricDetailScreen> {
                 color: v.muted,
                 height: 1.5,
               ),
+            ),
+          ],
+        ),
+      ),
+    ];
+  }
+
+  /// 心率周/月/半年/年：按时间桶取均值，保留日内起伏；连续几个桶没有采样
+  /// 就断开，不把摘表/没戴的几小时连成一条假横线。
+  List<Widget> _heartRateRangeSection(MetricDetail detail, Color accent) {
+    final v = context.v;
+    final points = [
+      for (final p in _hrTrend)
+        Offset(p.timestampMs.toDouble(), p.bpm.toDouble()),
+    ];
+    if (points.length < 2) {
+      return [
+        const SizedBox(height: 10),
+        VCard(
+          background: v.tintGrey,
+          child: Text(
+            '$_rangeTitle还没有足够的心率采样。',
+            style: VText.label.copyWith(color: v.muted, height: 1.5),
+          ),
+        ),
+      ];
+    }
+    final bucketMs = _hrBucketMinutes(_range) * 60 * 1000.0;
+    final first = DateTime.fromMillisecondsSinceEpoch(points.first.dx.round());
+    final last = DateTime.fromMillisecondsSinceEpoch(points.last.dx.round());
+    final mid = DateTime.fromMillisecondsSinceEpoch(
+      ((points.first.dx + points.last.dx) / 2).round(),
+    );
+    String label(DateTime d) => _range <= 2
+        ? '${d.month}/${d.day} ${clock(d)}'
+        : '${d.month}/${d.day}';
+    final axisStyle = VText.label.copyWith(fontSize: 9, color: v.muted);
+    return [
+      const SizedBox(height: 10),
+      VCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Text(_rangeTitle, style: VText.h3.copyWith(color: v.ink)),
+                const Spacer(),
+                Text(
+                  '${_hrBucketLabel(_range)} · ${points.length} 个点',
+                  style: VText.label.copyWith(fontSize: 9.5, color: v.muted),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            HeartRateCurve(
+              points: points,
+              color: accent,
+              height: 128,
+              unit: detail.unit,
+              valueFormat: (value) => _fmt(detail, value),
+              maxGapMs: bucketMs * 3,
+              xLabel: (x) =>
+                  label(DateTime.fromMillisecondsSinceEpoch(x.round())),
+            ),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Text(label(first), style: axisStyle),
+                const Spacer(),
+                Text(label(mid), style: axisStyle),
+                const Spacer(),
+                Text(label(last), style: axisStyle),
+              ],
             ),
           ],
         ),
@@ -2221,35 +2326,11 @@ class _MetricDetailScreenState extends State<MetricDetailScreen> {
     );
   }
 
-  /// 日视图直接画原始采样，手表分钟级的心率会变成一圈锯齿，看起来到处是
-  /// 「拐弯」；心率按 10 分钟取均值，保留活动/静息的整体走势，单次尖峰不会
-  /// 再把整条线拧来拧去。血氧、体温等本身就是 5~30 分钟一条，保持原样。
+  /// 日视图直接画原始采样。手表自动测心率本身就是几分钟一条，
+  /// 再按 10 分钟取均值会把运动前后的尖峰抹平；点不多时锯齿反而更真实。
   List<Offset> _intradayPoints(String metric, List<MetricSample> samples) {
-    if (metric != 'heart_rate') {
-      return [
-        for (final s in samples) Offset(s.timestampMs.toDouble(), s.value),
-      ];
-    }
-    const bucketMs = 10 * 60 * 1000;
-    final sums = <int, (double, int)>{};
-    for (final s in samples) {
-      final key = s.timestampMs ~/ bucketMs * bucketMs;
-      final current = sums[key];
-      sums[key] = current == null
-          ? (s.value, 1)
-          : (current.$1 + s.value, current.$2 + 1);
-    }
-    final keys = sums.keys.toList()..sort();
-    // 采样只落在一个十分钟桶里时（刚测了几次），均成一个点反而没图，
-    // 这时退回原始采样，至少把测过的几次画出来。
-    if (keys.length < 2) {
-      return [
-        for (final s in samples) Offset(s.timestampMs.toDouble(), s.value),
-      ];
-    }
     return [
-      for (final k in keys)
-        Offset(k.toDouble() + bucketMs / 2, sums[k]!.$1 / sums[k]!.$2),
+      for (final s in samples) Offset(s.timestampMs.toDouble(), s.value),
     ];
   }
 
