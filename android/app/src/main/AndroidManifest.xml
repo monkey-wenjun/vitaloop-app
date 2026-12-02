@@ -30,6 +30,9 @@
         android:name=".VitaloopApplication"
         android:localeConfig="@xml/locales_config"
         android:icon="@mipmap/ic_launcher">
+        <!-- 看门狗入口走的是 WatchSyncService 自己（awen-housekeep 用
+             am start-foreground-service 拉起，root/shell 不受后台起 FGS 限制）；
+             之前试过无界面 Activity，会短暂抢一次前台焦点，已去掉。 -->
         <service
             android:name=".WatchSyncService"
             android:enabled="true"

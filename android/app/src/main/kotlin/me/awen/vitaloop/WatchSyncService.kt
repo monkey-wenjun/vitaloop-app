@@ -45,6 +45,15 @@ class WatchSyncService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // 入口有三个：BootReceiver、App 里点「连接」、以及 awen-housekeep 的看门狗
+        // （root 直接 am start-foreground-service）。没配对表 / 关了自动同步时
+        // 直接停掉自己，别挂一条没用的常驻通知——而且必须在 5 秒内
+        // startForeground 或 stopSelf，否则会触发 FGS 启动超时崩溃。
+        val manager = VitaloopWatchManager.getInstance(applicationContext)
+        if (!manager.isAutoSyncEnabled() || manager.savedWatch() == null) {
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         goForeground()
         if (running) return START_STICKY
         running = true
