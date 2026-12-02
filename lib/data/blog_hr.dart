@@ -21,6 +21,7 @@ class BlogHrApi {
   static Future<void> ensureConfigured() async {
     if (!enabled) return;
     try {
+      await VitaloopApi.readyFuture;
       final savedUrl = await VitaloopApi.setting('blog_api_url', '');
       final savedToken = await VitaloopApi.setting('blog_api_token', '');
       if (savedUrl != base) {
