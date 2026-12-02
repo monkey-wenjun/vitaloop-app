@@ -56,8 +56,12 @@ class _MetricDetailScreenState extends State<MetricDetailScreen> {
 
   int _range = 2;
   late Future<MetricDetail> _future;
+
   /// 心率周/月/半年/年视图的聚合点；日视图不用它，直接画原始采样。
   List<HrPoint> _hrTrend = const [];
+
+  /// 快速切换范围时，只让最后一次请求写回 [_hrTrend]。
+  int _loadSeq = 0;
   List<BloodPressureEntry> _bp = const [];
   List<GlucoseEntry> _glucose = const [];
   List<WeightEntry> _weights = const [];
@@ -321,14 +325,17 @@ class _MetricDetailScreenState extends State<MetricDetailScreen> {
   }
 
   Future<MetricDetail> _load() async {
-    final detail = await VitaloopApi.metricDetail(widget.metric, days: _days);
-    if (widget.metric == 'heart_rate' && _range > 0) {
-      final bucket = _hrBucketMinutes(_range);
-      _hrTrend = await VitaloopApi.heartRateTrend(
-        days: _days,
-        bucketMinutes: bucket,
+    final seq = ++_loadSeq;
+    final range = _range;
+    final days = _days;
+    final detail = await VitaloopApi.metricDetail(widget.metric, days: days);
+    if (widget.metric == 'heart_rate' && range > 0) {
+      final trend = await VitaloopApi.heartRateTrend(
+        days: days,
+        bucketMinutes: _hrBucketMinutes(range),
       );
-    } else {
+      if (seq == _loadSeq) _hrTrend = trend;
+    } else if (seq == _loadSeq) {
       _hrTrend = const [];
     }
     return detail;
@@ -2011,9 +2018,8 @@ class _MetricDetailScreenState extends State<MetricDetailScreen> {
     final mid = DateTime.fromMillisecondsSinceEpoch(
       ((points.first.dx + points.last.dx) / 2).round(),
     );
-    String label(DateTime d) => _range <= 2
-        ? '${d.month}/${d.day} ${clock(d)}'
-        : '${d.month}/${d.day}';
+    String label(DateTime d) =>
+        _range <= 2 ? '${d.month}/${d.day} ${clock(d)}' : '${d.month}/${d.day}';
     final axisStyle = VText.label.copyWith(fontSize: 9, color: v.muted);
     return [
       const SizedBox(height: 10),
@@ -2329,9 +2335,7 @@ class _MetricDetailScreenState extends State<MetricDetailScreen> {
   /// 日视图直接画原始采样。手表自动测心率本身就是几分钟一条，
   /// 再按 10 分钟取均值会把运动前后的尖峰抹平；点不多时锯齿反而更真实。
   List<Offset> _intradayPoints(String metric, List<MetricSample> samples) {
-    return [
-      for (final s in samples) Offset(s.timestampMs.toDouble(), s.value),
-    ];
+    return [for (final s in samples) Offset(s.timestampMs.toDouble(), s.value)];
   }
 
   /// 同一天测了三次也只会均出一个点，窗口只剩一天时就没图了；

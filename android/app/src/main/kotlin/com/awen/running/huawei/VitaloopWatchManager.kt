@@ -43,6 +43,7 @@ import com.awen.running.route.WatchRoutePoint
 import com.awen.running.utils.FileLogger
 import kotlinx.coroutines.runBlocking
 import nodomain.freeyourgadget.gadgetbridge.GBApplication
+import me.awen.vitaloop.BlogRealtimePusher
 import nodomain.freeyourgadget.gadgetbridge.activities.devicesettings.DeviceSettingsPreferenceConst
 import nodomain.freeyourgadget.gadgetbridge.devices.huawei.HuaweiConstants
 import nodomain.freeyourgadget.gadgetbridge.devices.huawei.HuaweiEcgFileParser
@@ -1037,7 +1038,15 @@ class VitaloopWatchManager private constructor(private val appContext: Context) 
         if (obj.optString("t") != "log") synchronized(roundLock) { roundEvents++ }
         val callback = onEvent
         if (callback == null) {
-            // 用户划掉 App 后 Activity 没了，但后台服务仍在同步——先攒着，界面回来时补投
+            // 用户划掉 App 后 Activity 没了，但后台服务仍在同步——心率顺手补推给
+            // 博客，其余事件先攒着，界面回来时补投。
+            if (obj.optString("t") == "hr") {
+                BlogRealtimePusher.pushHr(
+                    appContext,
+                    obj.optLong("ts"),
+                    obj.optInt("bpm"),
+                )
+            }
             if (pendingEvents.size < MAX_BUFFERED_EVENTS) pendingEvents.add(obj)
             return
         }

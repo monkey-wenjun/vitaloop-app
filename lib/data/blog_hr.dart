@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'api.dart';
+
 /// 把手表同步来的健康指标可选地推送到自托管的 blogapi 兼容服务。
 ///
 /// 该功能默认关闭：必须同时通过 --dart-define 提供 BLOGAPI_URL 和
@@ -13,6 +15,22 @@ class BlogHrApi {
   static const token = String.fromEnvironment('BLOGAPI_TOKEN');
 
   static bool get enabled => token.isNotEmpty && base.isNotEmpty;
+
+  /// 把 URL/token 写进本机 settings 表，供后台服务（Activity 已销毁时）
+  /// 直接补推心率。值来自编译期 --dart-define，不打印也不外发。
+  static Future<void> ensureConfigured() async {
+    if (!enabled) return;
+    try {
+      final savedUrl = await VitaloopApi.setting('blog_api_url', '');
+      final savedToken = await VitaloopApi.setting('blog_api_token', '');
+      if (savedUrl != base) {
+        await VitaloopApi.setSetting('blog_api_url', base);
+      }
+      if (savedToken != token) {
+        await VitaloopApi.setSetting('blog_api_token', token);
+      }
+    } catch (_) {}
+  }
 
   static final HttpClient _client = HttpClient()
     ..connectionTimeout = const Duration(seconds: 10);

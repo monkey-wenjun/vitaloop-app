@@ -692,12 +692,10 @@ class VitaloopApi {
   static Future<int> importAccountVault({
     required String payload,
     required String password,
-  }) async =>
-      (await rust.importAccountVault(
-        payload: payload,
-        password: password,
-      ))
-          .toInt();
+  }) async => (await rust.importAccountVault(
+    payload: payload,
+    password: password,
+  )).toInt();
 
   static Future<String> exportAccountKeyBackup({required String password}) =>
       rust.exportAccountKeyBackup(password: password);

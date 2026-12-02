@@ -213,6 +213,8 @@ class WatchBridge {
     _ensureListen();
     // 手表的心率区间按真实年龄/静息/最大心率下发，别让它用写死的默认值。
     unawaited(pushUserProfile());
+    // 后台服务在 Activity 销毁后要靠本机 settings 里的地址补推心率。
+    unawaited(BlogHrApi.ensureConfigured());
   }
 
   /// 把档案年龄、静息心率、最大心率同步给原生层（P2P 心率区间会立即重发）。
@@ -228,10 +230,14 @@ class WatchBridge {
     final profile = state.profile;
     final heightCm = (profile?.heightCm ?? 175).round();
     final weightKg = (profile?.weightKg ?? 65).round();
-    final gender = profile?.gender == 'female' ? 2 : (profile?.gender == 'male' ? 1 : 3);
+    final gender = profile?.gender == 'female'
+        ? 2
+        : (profile?.gender == 'male' ? 1 : 3);
     final birthday = _encodeBirthday(profile?.birthDate);
-    debugPrint('[watch] pushUserProfile age=$age resting=$restingHr max=$maxHr '
-        'height=$heightCm weight=$weightKg gender=$gender birthday=$birthday');
+    debugPrint(
+      '[watch] pushUserProfile age=$age resting=$restingHr max=$maxHr '
+      'height=$heightCm weight=$weightKg gender=$gender birthday=$birthday',
+    );
     try {
       await _method.invokeMethod<bool>('watch_user_profile', {
         'age': age > 0 ? age : 36,
