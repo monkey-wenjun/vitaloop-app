@@ -1811,19 +1811,9 @@ class VitaloopWatchManager private constructor(private val appContext: Context) 
                                     endTool(generation)
                                 }
                             })
-                            // 临时诊断：把第 1 个联系人换成 ASCII 名字，验证手表是否认姓名
-                            val probe = ArrayList(contacts)
-                            if (probe.isNotEmpty()) {
-                                probe[0] = object : Contact {
-                                    override fun getContactId(): String = "probe"
-                                    override fun getName(): String = "AAA"
-                                    override fun getNumber(): String = "13900000001"
-                                }
-                                addLog("联系人探针：AAA / 13900000001")
-                            }
                             val req = SendSetContactsRequest(
                                 this@VitaloopWatchManager,
-                                probe,
+                                ArrayList(contacts),
                                 max,
                             )
                             req.setupTimeoutUntilNext(15_000)

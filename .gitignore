@@ -73,3 +73,7 @@ key.properties
 
 # 本地构建日志，不要提交
 awen-build*.out
+
+# 临时产物（awtmp 只能放 /tmp/awen-work，不许进仓库）
+awtmp-*
+/awtmp-*
