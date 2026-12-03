@@ -93,6 +93,56 @@ void main() {
       expect(tester.takeException(), isNull, reason: 'locale $code');
     }
   });
+
+  testWidgets('day navigator labels today and respects the 30-day bounds', (
+    tester,
+  ) async {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    var previousTaps = 0;
+    var nextTaps = 0;
+
+    Widget build({required bool canPrevious, required bool canNext}) {
+      return MaterialApp(
+        locale: const Locale('zh'),
+        supportedLocales: AppLocalizations.supportedLocales,
+        localizationsDelegates: const [
+          AppLocalizations.delegate,
+          GlobalMaterialLocalizations.delegate,
+          GlobalWidgetsLocalizations.delegate,
+          GlobalCupertinoLocalizations.delegate,
+        ],
+        theme: buildTheme(Brightness.light),
+        home: Scaffold(
+          body: SleepDayNavigator(
+            date: today,
+            canPrevious: canPrevious,
+            canNext: canNext,
+            onPrevious: () => previousTaps++,
+            onNext: () => nextTaps++,
+          ),
+        ),
+      );
+    }
+
+    await tester.pumpWidget(build(canPrevious: true, canNext: false));
+    await tester.pumpAndSettle();
+    expect(find.text('今天'), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.chevron_right_rounded));
+    await tester.pump();
+    expect(nextTaps, 0, reason: 'today is the newest day');
+
+    await tester.tap(find.byIcon(Icons.chevron_left_rounded));
+    await tester.pump();
+    expect(previousTaps, 1);
+
+    await tester.pumpWidget(build(canPrevious: false, canNext: true));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.chevron_left_rounded));
+    await tester.pump();
+    expect(previousTaps, 1, reason: 'the oldest day cannot go further back');
+  });
 }
 
 SleepDetail _detail() {

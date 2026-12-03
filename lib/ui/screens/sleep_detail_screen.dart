@@ -1,10 +1,12 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 
 import '../../l10n/app_localizations.dart';
+import '../../l10n/localized_text.dart';
 import '../../l10n/sleep_copy.dart';
 import '../../theme/tokens.dart';
+import '../../util/range_buckets.dart';
 import '../components.dart';
 import '../nav.dart';
 import 'sleep/sleep_controller.dart';
@@ -23,6 +25,10 @@ class SleepDetailScreen extends StatefulWidget {
 class _SleepDetailScreenState extends State<SleepDetailScreen> {
   late final SleepController _controller = SleepController(day: widget.day);
 
+  /// 横向拖动累计距离；松手时按距离和速度决定切到前一天还是后一天。
+  double _dragDx = 0;
+  int _slideDirection = 1;
+
   @override
   void initState() {
     super.initState();
@@ -33,6 +39,25 @@ class _SleepDetailScreenState extends State<SleepDetailScreen> {
   void dispose() {
     _controller.dispose();
     super.dispose();
+  }
+
+  /// [delta] 为 -1 看前一天，+1 看后一天。
+  Future<void> _shiftDay(int delta) async {
+    if (_controller.rangeIndex != 0) return;
+    setState(() => _slideDirection = delta > 0 ? 1 : -1);
+    final moved = await _controller.shiftDay(delta);
+    if (!mounted || moved) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 2),
+          behavior: SnackBarBehavior.floating,
+          content: Text(
+            delta < 0 ? '睡眠详情最多回看 30 天' : '这已经是最新的一天了',
+          ),
+        ),
+      );
   }
 
   @override
@@ -46,21 +71,70 @@ class _SleepDetailScreenState extends State<SleepDetailScreen> {
           animation: _controller,
           builder: (context, _) {
             final options = [l10n.rangeDay, l10n.rangeWeek, l10n.rangeMonth];
-            return ListView(
-              padding: SleepStyle.pagePadding,
-              children: [
-                VDetailHeader(title: l10n.sleepDetails),
-                VSegmented(
-                  options: options,
-                  index: _controller.rangeIndex,
-                  onChanged: (index) => unawaited(_controller.setRange(index)),
-                  margin: const EdgeInsets.only(top: 0, bottom: 13),
-                ),
-                if (_controller.rangeIndex == 0)
-                  _nightContent(context)
-                else
-                  _periodContent(context),
-              ],
+            final dayView = _controller.rangeIndex == 0;
+            return GestureDetector(
+              onHorizontalDragStart: dayView ? (_) => _dragDx = 0 : null,
+              onHorizontalDragUpdate: dayView
+                  ? (details) => _dragDx += details.primaryDelta ?? 0
+                  : null,
+              onHorizontalDragEnd: dayView
+                  ? (details) {
+                      final dx = _dragDx;
+                      final velocity = details.velocity.pixelsPerSecond.dx;
+                      _dragDx = 0;
+                      if (dx <= -56 || velocity <= -420) {
+                        unawaited(_shiftDay(1));
+                      } else if (dx >= 56 || velocity >= 420) {
+                        unawaited(_shiftDay(-1));
+                      }
+                    }
+                  : null,
+              child: ListView(
+                padding: SleepStyle.pagePadding,
+                children: [
+                  VDetailHeader(title: l10n.sleepDetails),
+                  VSegmented(
+                    options: options,
+                    index: _controller.rangeIndex,
+                    onChanged: (index) =>
+                        unawaited(_controller.setRange(index)),
+                    margin: const EdgeInsets.only(top: 0, bottom: 13),
+                  ),
+                  if (dayView) ...[
+                    SleepDayNavigator(
+                      date: epochDayToDate(_controller.currentDay),
+                      canPrevious: _controller.canGoPrevious,
+                      canNext: _controller.canGoNext,
+                      onPrevious: () => unawaited(_shiftDay(-1)),
+                      onNext: () => unawaited(_shiftDay(1)),
+                    ),
+                    const SizedBox(height: SleepStyle.sectionGap),
+                    AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 220),
+                      switchInCurve: Curves.easeOutCubic,
+                      switchOutCurve: Curves.easeInCubic,
+                      transitionBuilder: (child, animation) {
+                        final slide = Tween<Offset>(
+                          begin: Offset(0.08 * _slideDirection, 0),
+                          end: Offset.zero,
+                        ).animate(animation);
+                        return FadeTransition(
+                          opacity: animation,
+                          child: SlideTransition(
+                            position: slide,
+                            child: child,
+                          ),
+                        );
+                      },
+                      child: KeyedSubtree(
+                        key: ValueKey('sleep-day-${_controller.currentDay}'),
+                        child: _nightContent(context),
+                      ),
+                    ),
+                  ] else
+                    _periodContent(context),
+                ],
+              ),
             );
           },
         ),

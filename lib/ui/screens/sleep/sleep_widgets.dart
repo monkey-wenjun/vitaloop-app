@@ -57,6 +57,123 @@ class SleepEmptyCard extends StatelessWidget {
   }
 }
 
+/// 日视图的日期切换条：左右箭头 + 当前这一晚的日期。
+/// 手势切换由详情页的横向拖动负责，这里只负责给出可点的边界反馈。
+class SleepDayNavigator extends StatelessWidget {
+  const SleepDayNavigator({
+    super.key,
+    required this.date,
+    required this.canPrevious,
+    required this.canNext,
+    required this.onPrevious,
+    required this.onNext,
+  });
+
+  final DateTime date;
+  final bool canPrevious;
+  final bool canNext;
+  final VoidCallback onPrevious;
+  final VoidCallback onNext;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.v;
+    final material = MaterialLocalizations.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+      decoration: BoxDecoration(
+        color: colors.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: colors.line),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: colors.isDark ? 0.14 : 0.03),
+            blurRadius: 18,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          _DayArrow(
+            icon: Icons.chevron_left_rounded,
+            enabled: canPrevious,
+            onTap: onPrevious,
+          ),
+          Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  relativeDay(date),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: VText.meta.copyWith(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                    color: colors.ink,
+                  ),
+                ),
+                const SizedBox(height: 1),
+                Text(
+                  material.formatMediumDate(date),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: VText.label.copyWith(
+                    fontSize: 10.5,
+                    color: colors.muted,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          _DayArrow(
+            icon: Icons.chevron_right_rounded,
+            enabled: canNext,
+            onTap: onNext,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DayArrow extends StatelessWidget {
+  const _DayArrow({
+    required this.icon,
+    required this.enabled,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final bool enabled;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.v;
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: enabled ? onTap : null,
+        child: SizedBox(
+          width: 40,
+          height: 40,
+          child: Icon(
+            icon,
+            size: 24,
+            color: enabled
+                ? colors.purpleInk
+                : colors.muted.withValues(alpha: 0.35),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class SleepNightHero extends StatelessWidget {
   const SleepNightHero({super.key, required this.data});
 
