@@ -9,7 +9,13 @@ import 'api.dart';
 /// 该功能默认关闭：必须同时通过 --dart-define 提供 BLOGAPI_URL 和
 /// BLOGAPI_TOKEN 才会启用。服务端按 (user_id, timestamp) 去重，重复推送安全。
 class BlogHrApi {
-  static const base = String.fromEnvironment('BLOGAPI_URL');
+  // 必须给默认值：构建命令通常只带 blog_defines.json（token），
+  // 2026-12-03 去掉默认值后，那一版 release 的 enabled 静默变成 false，
+  // 手表同步的数据就再也推不到博客了。
+  static const base = String.fromEnvironment(
+    'BLOGAPI_URL',
+    defaultValue: '',
+  );
 
   /// sk_ 开头的 API Token（需 write 权限），通过 --dart-define=BLOGAPI_TOKEN= 注入。
   static const token = String.fromEnvironment('BLOGAPI_TOKEN');
