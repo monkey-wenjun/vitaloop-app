@@ -34,6 +34,11 @@ fn clamp(v: f64) -> f64 {
     v.clamp(0.0, 100.0)
 }
 
+/// 手表给出的官方睡眠分数；非正数视为没有数据。
+fn clamp_sleep_score(official: Option<f64>) -> Option<f64> {
+    official.filter(|value| *value > 0.0).map(clamp)
+}
+
 pub fn sleep_score(minutes: f64, deep_minutes: f64, awakenings: f64) -> f64 {
     clamp(
         SLEEP_BASE_SCORE
@@ -138,6 +143,24 @@ pub fn level_without_data() -> &'static str {
     "数据不足"
 }
 
+pub fn advice_without_data() -> &'static str {
+    "请先佩戴设备完成一次睡眠与 HRV 监测"
+}
+
+/// 准备度衡量的是夜间恢复，必须建立在夜间佩戴采集到的数据上。
+///
+/// 睡眠、HRV、静息心率三者至少要有一项：整晚没戴手表时这三项都不存在，
+/// 只剩日间的压力或运动恢复，用来凑分会给出误导性的高分，因此直接判为数据不足。
+fn has_overnight_measurement(
+    inputs: &ReadinessInputs,
+    official_sleep_score: Option<f64>,
+) -> bool {
+    official_sleep_score.is_some_and(|value| value > 0.0)
+        || inputs.sleep_minutes.is_some_and(|value| value > 0.0)
+        || inputs.hrv_ms.is_some_and(|value| value > 0.0)
+        || inputs.resting_hr.is_some_and(|value| value > 0.0)
+}
+
 pub fn compute(
     inputs: &ReadinessInputs,
     baseline: &ReadinessBaseline,
@@ -154,13 +177,30 @@ pub fn compute_with_sleep_score(
     computed_at_ms: i64,
     official_sleep_score: Option<f64>,
 ) -> ReadinessScore {
+    let official_sleep_score = clamp_sleep_score(official_sleep_score);
+
+    // 整晚没戴手表（没有睡眠、HRV、静息心率）时不算准备度，避免拿白天数据凑分。
+    if !has_overnight_measurement(inputs, official_sleep_score) {
+        return ReadinessScore {
+            total: 0,
+            level: level_without_data().to_string(),
+            advice: advice_without_data().to_string(),
+            trend: 0,
+            hrv_score: 0,
+            sleep_score: 0,
+            rhr_score: 0,
+            temp_score: 0,
+            stress_score: 0,
+            recovery_score: 0,
+            recovery_minutes: inputs.recovery_minutes.unwrap_or(0.0).round() as i64,
+            computed_at_ms,
+        };
+    }
+
     let parts = [
         (hrv_component(inputs, baseline), WEIGHT_HRV),
         (
-            official_sleep_score
-                .filter(|value| *value > 0.0)
-                .map(clamp)
-                .or_else(|| sleep_component(inputs)),
+            official_sleep_score.or_else(|| sleep_component(inputs)),
             WEIGHT_SLEEP,
         ),
         (rhr_component(inputs, baseline), WEIGHT_RHR),
@@ -169,14 +209,9 @@ pub fn compute_with_sleep_score(
         (recovery_component(inputs), WEIGHT_RECOVERY),
     ];
 
-    // 恢复时间只修正身体状态，不能单独把准备度抬到 100 分。
-    let has_body_data = parts[..5].iter().any(|(score, _)| score.is_some());
     let mut weighted = 0.0;
     let mut weight_sum = 0.0;
     for &(score, weight) in &parts {
-        if !has_body_data && weight == WEIGHT_RECOVERY {
-            continue;
-        }
         if let Some(score) = score {
             weighted += score * weight;
             weight_sum += weight;
@@ -192,7 +227,7 @@ pub fn compute_with_sleep_score(
     let (level, advice) = if weight_sum > 0.0 {
         (level_for(total), advice_for(total))
     } else {
-        (level_without_data(), "请先佩戴设备完成一次睡眠与 HRV 监测")
+        (level_without_data(), advice_without_data())
     };
 
     ReadinessScore {
@@ -254,11 +289,15 @@ pub fn baseline_from_history(history: &[ReadinessInputs]) -> ReadinessBaseline {
 }
 
 pub fn average(points: &[ReadinessPoint]) -> i64 {
-    if points.is_empty() {
+    // total == 0 表示当天没有夜间数据、准备度未计算，不参与均值，避免把 7 日均拉低。
+    let (sum, count) = points
+        .iter()
+        .filter(|p| p.total > 0)
+        .fold((0i64, 0i64), |(sum, count), p| (sum + p.total, count + 1));
+    if count == 0 {
         return 0;
     }
-    let sum: i64 = points.iter().map(|p| p.total).sum();
-    (sum as f64 / points.len() as f64).round() as i64
+    (sum as f64 / count as f64).round() as i64
 }
 
 #[cfg(test)]
@@ -440,6 +479,33 @@ mod tests {
     }
 
     #[test]
+    fn average_ignores_days_without_readiness() {
+        let points = vec![
+            ReadinessPoint {
+                date_epoch_day: 0,
+                total: 0,
+            },
+            ReadinessPoint {
+                date_epoch_day: 1,
+                total: 60,
+            },
+            ReadinessPoint {
+                date_epoch_day: 2,
+                total: 80,
+            },
+        ];
+        assert_eq!(average(&points), 70);
+        assert_eq!(average(&[]), 0);
+        assert_eq!(
+            average(&[ReadinessPoint {
+                date_epoch_day: 0,
+                total: 0,
+            }]),
+            0
+        );
+    }
+
+    #[test]
     fn recovery_minutes_reduce_score_and_are_reported() {
         let mut inputs = full_inputs();
         inputs.recovery_minutes = Some(45.0);
@@ -463,6 +529,47 @@ mod tests {
         let score = compute(&inputs, &demo_baseline(), None, 0);
         assert_eq!(score.total, 0);
         assert_eq!(score.level, "数据不足");
-        assert_eq!(score.recovery_score, 90);
+        assert_eq!(score.recovery_score, 0);
+        assert_eq!(score.recovery_minutes, 30);
+    }
+
+    #[test]
+    fn watch_not_worn_overnight_reports_no_readiness() {
+        // 整晚没戴手表：没有睡眠、HRV、静息心率，只剩白天测到的压力/腕温和运动恢复。
+        let inputs = ReadinessInputs {
+            hrv_ms: None,
+            sleep_minutes: None,
+            deep_sleep_minutes: None,
+            sleep_awakenings: None,
+            resting_hr: None,
+            skin_temp_c: Some(33.6),
+            stress: Some(22.0),
+            recovery_minutes: Some(30.0),
+        };
+        let score = compute(&inputs, &demo_baseline(), Some(80), 0);
+        assert_eq!(score.total, 0);
+        assert_eq!(score.level, "数据不足");
+        assert_eq!(score.trend, 0);
+        assert_eq!(score.stress_score, 0);
+        assert_eq!(score.temp_score, 0);
+        assert_eq!(score.recovery_score, 0);
+    }
+
+    #[test]
+    fn sleep_without_hrv_still_counts_as_overnight_data() {
+        let inputs = ReadinessInputs {
+            hrv_ms: None,
+            sleep_minutes: Some(430.0),
+            deep_sleep_minutes: Some(90.0),
+            sleep_awakenings: Some(1.0),
+            resting_hr: None,
+            skin_temp_c: None,
+            stress: None,
+            recovery_minutes: None,
+        };
+        let score = compute(&inputs, &demo_baseline(), None, 0);
+        assert!(score.total > 0, "total was {}", score.total);
+        assert_eq!(score.hrv_score, 0);
+        assert!(score.sleep_score > 0);
     }
 }

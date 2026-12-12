@@ -1264,7 +1264,8 @@ fn readiness_for(conn: &Connection, day: i64) -> Result<ReadinessScore> {
         if y_row.updated_ms > 0 {
             let y_base = baseline_for(conn, y_day)?;
             let y_inputs = readiness_inputs_for(conn, &y_row, y_day)?;
-            Some(readiness::compute(&y_inputs, &y_base, None, 0).total)
+            // 昨天整晚没戴手表时也没有准备度，不能拿 0 当基准算出虚假的环比。
+            Some(readiness::compute(&y_inputs, &y_base, None, 0).total).filter(|total| *total > 0)
         } else {
             None
         }
@@ -5080,6 +5081,46 @@ mod tests {
         assert_eq!(detail.inputs.recovery_minutes, Some(45.0));
         assert_eq!(detail.score.recovery_minutes, 45);
         assert_eq!(detail.score.recovery_score, 85);
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn readiness_skips_day_without_overnight_data() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let path = std::env::temp_dir().join(format!(
+            "vitaloop-test-no-overnight-{}.db",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        open(path.to_str().unwrap()).unwrap();
+
+        let day = today_epoch_day();
+        let start = day_start_ms(day);
+        with_conn(|conn| {
+            // 戴了手表走路、白天测到压力与腕温，但整晚没戴：没有睡眠/HRV/静息心率。
+            conn.execute(
+                "INSERT INTO daily_metrics(
+                    date_day, steps, skin_temp_c, stress, updated_ms
+                 ) VALUES(?1, 5200, 33.6, 22, ?2)",
+                params![day, start + 12 * 3_600_000],
+            )?;
+            conn.execute(
+                "INSERT INTO workouts(id, sport, start_ms, end_ms, recovery_time_min)
+                 VALUES ('daytime-run', 'run', ?1, ?2, 45)",
+                params![start + 18 * 3_600_000, start + 19 * 3_600_000],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+        let detail = readiness_detail(day).unwrap();
+        assert_eq!(detail.score.total, 0);
+        assert_eq!(detail.score.level, "数据不足");
+        assert_eq!(detail.score.stress_score, 0);
+        assert_eq!(detail.score.recovery_score, 0);
+        assert_eq!(detail.score.recovery_minutes, 45);
+        assert_eq!(detail.week_average, 0);
 
         let _ = std::fs::remove_file(&path);
     }

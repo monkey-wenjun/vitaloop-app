@@ -36,7 +36,9 @@ English UI screenshots are below; the Chinese ones are in
 
 - Readiness score based on HRV, sleep, resting heart rate, skin temperature,
   stress, and recovery. Missing metrics are excluded and the remaining weights
-  are normalized.
+  are normalized. Readiness needs overnight data: when sleep, HRV, and resting
+  heart rate are all absent (e.g. the watch was not worn overnight), no score is
+  produced and daytime data is not used as a substitute.
 - Daily health dashboard for activity, heart rate, SpO2, sleep, stress,
   temperature, weight, blood pressure, and blood glucose.
 - Local SQLite storage through Rust and `rusqlite`.

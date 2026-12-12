@@ -287,7 +287,9 @@ class _ReadinessScreenState extends State<ReadinessScreen> {
                                     mainAxisAlignment: MainAxisAlignment.end,
                                     children: [
                                       Text(
-                                        '${detail.history[i].total}',
+                                        detail.history[i].total > 0
+                                            ? '${detail.history[i].total}'
+                                            : '--',
                                         style: VText.label.copyWith(
                                           fontSize: 9.5,
                                           color: i == detail.history.length - 1
@@ -354,7 +356,7 @@ class _ReadinessScreenState extends State<ReadinessScreen> {
                       Expanded(
                         child: VMini(
                           label: latestLabel,
-                          value: '${detail.score.total}',
+                          value: hasData ? '${detail.score.total}' : '--',
                           sub: '分',
                           background: v.green,
                           foreground: v.greenInk,
@@ -421,7 +423,8 @@ class _ReadinessScreenState extends State<ReadinessScreen> {
         child: Center(child: CircularProgressIndicator()),
       );
     }
-    if (series.isEmpty) {
+    final scored = series.where((p) => p.value > 0).toList();
+    if (scored.isEmpty) {
       return VCard(
         child: Column(
           children: [
@@ -439,9 +442,9 @@ class _ReadinessScreenState extends State<ReadinessScreen> {
       );
     }
     final avg =
-        series.fold<double>(0, (sum, p) => sum + p.value) / series.length;
-    final peak = series.map((p) => p.value).reduce((a, b) => a > b ? a : b);
-    final low = series.map((p) => p.value).reduce((a, b) => a < b ? a : b);
+        scored.fold<double>(0, (sum, p) => sum + p.value) / scored.length;
+    final peak = scored.map((p) => p.value).reduce((a, b) => a > b ? a : b);
+    final low = scored.map((p) => p.value).reduce((a, b) => a < b ? a : b);
     final buckets = bucketSeries(series, _range);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -504,7 +507,9 @@ class _ReadinessScreenState extends State<ReadinessScreen> {
                   Expanded(
                     child: VStat(
                       label: '最近',
-                      value: '${series.last.value.round()}',
+                      value: series.last.value > 0
+                          ? '${series.last.value.round()}'
+                          : '--',
                       unit: '分',
                     ),
                   ),
