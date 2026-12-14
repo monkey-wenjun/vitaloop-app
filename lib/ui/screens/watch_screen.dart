@@ -1080,6 +1080,7 @@ class _WatchSettingsScreenState extends State<WatchSettingsScreen> {
     ('lift_wrist', '抬腕亮屏', '抬腕时点亮屏幕', Icons.screen_rotation_alt_rounded),
     ('rotate_wrist', '翻腕切屏', '翻腕切换屏幕信息', Icons.flip_rounded),
     ('temperature', '皮肤温度测量', '开启后手表自动测量皮肤温度', Icons.thermostat_rounded),
+    ('temp_alert', '体温偏高提醒', '连续监测体温，持续 10 分钟高于 37.2℃ 时手表提醒（需开启心率实时检测）', Icons.device_thermostat_rounded),
     ('disconnect_notify', '断开提醒', '手表与手机断开连接时提醒', Icons.link_off_rounded),
     ('work_mode', '自动工作模式', '按场景自动切换手表工作模式', Icons.autorenew_rounded),
     ('music', '音乐控制', '手表显示并控制手机正在播放的音乐', Icons.music_note_rounded),

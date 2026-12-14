@@ -854,16 +854,30 @@ public class FitnessData {
     public static class SkinTemperatureMeasurement {
         public static final byte id = 0x2a;
 
+        // 与华为运动健康 HwTempPhoneServiceManager 对齐：
+        // TLV 01=switchType，02=开关，03=阈值（uint16 大端，0.1℃ 单位，可选）。
+        public static final byte TYPE_SKIN_TEMPERATURE = 0x01;
+        public static final byte TYPE_HIGH_TEMPERATURE_ALERT = 0x02;
+        public static final byte TYPE_LOW_TEMPERATURE_ALERT = 0x03;
+        public static final byte TYPE_TEMPERATURE_STUDY = 0x04;
+
         public static class Request extends HuaweiPacket {
             public Request(ParamsProvider paramsProvider, boolean temperatureSwitch) {
+                this(paramsProvider, TYPE_SKIN_TEMPERATURE, temperatureSwitch, 0);
+            }
+
+            public Request(ParamsProvider paramsProvider, byte switchType, boolean enabled, int thresholdTenths) {
                 super(paramsProvider);
 
                 this.serviceId = FitnessData.id;
                 this.commandId = id;
 
                 this.tlv = new HuaweiTLV()
-                        .put(0x01, (byte) 0x01)
-                        .put(0x02, temperatureSwitch);
+                        .put(0x01, switchType)
+                        .put(0x02, enabled);
+                if (thresholdTenths > 0) {
+                    this.tlv.put(0x03, (short) thresholdTenths);
+                }
 
                 this.complete = true;
             }

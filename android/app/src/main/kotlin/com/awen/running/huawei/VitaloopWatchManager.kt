@@ -146,6 +146,7 @@ import nodomain.freeyourgadget.gadgetbridge.service.devices.huawei.requests.SetD
 import nodomain.freeyourgadget.gadgetbridge.service.devices.huawei.requests.SetNavigateOnRotateRequest
 import nodomain.freeyourgadget.gadgetbridge.service.devices.huawei.requests.SetNotificationRequest
 import nodomain.freeyourgadget.gadgetbridge.service.devices.huawei.requests.SetSkinTemperatureMeasurement
+import nodomain.freeyourgadget.gadgetbridge.service.devices.huawei.requests.SetTemperatureAlertRequest
 import nodomain.freeyourgadget.gadgetbridge.service.devices.huawei.requests.SetTimeRequest
 import nodomain.freeyourgadget.gadgetbridge.service.devices.huawei.requests.SetTimeZoneIdRequest
 import nodomain.freeyourgadget.gadgetbridge.service.devices.huawei.requests.RawCommandRequest
@@ -239,6 +240,7 @@ class VitaloopWatchManager private constructor(private val appContext: Context) 
             "rotate_wrist" to false,
             "notification" to true,
             "temperature" to true,
+            "temp_alert" to false,
             "disconnect_notify" to true,
             "work_mode" to true,
             "music" to true
@@ -253,6 +255,7 @@ class VitaloopWatchManager private constructor(private val appContext: Context) 
             "rotate_wrist" to "翻腕切屏",
             "notification" to "消息通知",
             "temperature" to "皮肤温度测量",
+            "temp_alert" to "体温偏高提醒",
             "disconnect_notify" to "断开提醒",
             "work_mode" to "自动工作模式",
             "music" to "音乐控制"
@@ -1384,6 +1387,7 @@ class VitaloopWatchManager private constructor(private val appContext: Context) 
         "rotate_wrist" -> SetNavigateOnRotateRequest(this)
         "notification" -> SetNotificationRequest(this)
         "temperature" -> SetSkinTemperatureMeasurement(this)
+        "temp_alert" -> SetTemperatureAlertRequest(this, enabled)
         "disconnect_notify" -> SetDisconnectNotification(this, enabled)
         "work_mode" -> SetWorkModeRequest(this, enabled)
         else -> null
@@ -2666,6 +2670,7 @@ class VitaloopWatchManager private constructor(private val appContext: Context) 
             SetWearMessagePushRequest(this),
             SetActivityReminderRequest(this),
             SetSkinTemperatureMeasurement(this),
+            SetTemperatureAlertRequest(this, getWatchSetting("temp_alert")),
             SetDisconnectNotification(this, getWatchSetting("disconnect_notify")),
             SetWorkModeRequest(this, getWatchSetting("work_mode")),
             SetTimeZoneIdRequest(this),
