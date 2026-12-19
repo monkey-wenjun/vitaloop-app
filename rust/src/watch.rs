@@ -1475,7 +1475,7 @@ fn push_daytime_nap(out: &mut Vec<Session>, cluster: Vec<(i64, i64, String)>) {
     });
 }
 
-fn merge_anchor_windows(anchors: &[(i64, i64)]) -> Vec<(i64, i64)> {
+fn merge_anchor_windows(anchors: &[(i64, i64)], awake: &[(i64, i64)]) -> Vec<(i64, i64)> {
     let mut out: Vec<(i64, i64)> = Vec::new();
     for &(a, b) in anchors {
         if let Some(last) = out.last_mut() {
@@ -1483,10 +1483,38 @@ fn merge_anchor_windows(anchors: &[(i64, i64)]) -> Vec<(i64, i64)> {
                 last.1 = last.1.max(b);
                 continue;
             }
+            if awake_gap_keeps_same_night(anchors, awake, *last, (a, b)) {
+                last.1 = last.1.max(b);
+                continue;
+            }
         }
         out.push((a, b));
     }
     out
+}
+
+/// 两段锚点之间超过 45 分钟的空档，只有在「基本被清醒分期填满、且并起来还像
+/// 一场睡眠」时才当作同一晚：半夜起床两小时再睡回去，手表会拆成两段 `sleep`
+/// 锚点，中间的长 `awake` 落在窗口外，既不进睡眠也不进清醒，分期构成就会出现
+/// 图上两小时、下面写十四分钟。摘表/没电造成的空档没有分期，不并。
+fn awake_gap_keeps_same_night(
+    anchors: &[(i64, i64)],
+    awake: &[(i64, i64)],
+    prev: (i64, i64),
+    next: (i64, i64),
+) -> bool {
+    let gap_min = (next.0 - prev.1) / 60_000;
+    if gap_min <= 0 {
+        return true;
+    }
+    // 至少六成是清醒分期，才认为手表标的是「醒了但还在床上」。
+    if anchor_union_minutes(awake, prev.1, next.0) * 10 < gap_min * 6 {
+        return false;
+    }
+    // 并完之后睡着的部分仍要占整段的一半以上，否则白天两个小睡会被中间
+    // 几小时清醒串成一场低密度假睡眠，反过来被密度检查整场丢掉。
+    let wall_min = (next.1 - prev.0) / 60_000;
+    wall_min > 0 && anchor_union_minutes(anchors, prev.0, next.1) * 2 >= wall_min
 }
 
 /// 一个聚类里若带 TruSleep 的整段 `sleep` 窗口，就以窗口为准成场；
@@ -1505,7 +1533,13 @@ fn push_cluster(
         return;
     }
     anchors.sort_unstable();
-    for (a, b) in merge_anchor_windows(&anchors) {
+    let mut awake_spans: Vec<(i64, i64)> = cluster
+        .iter()
+        .filter(|(_, _, stage)| stage == "awake")
+        .map(|(a, b, _)| (*a, *b))
+        .collect();
+    awake_spans.sort_unstable();
+    for (a, b) in merge_anchor_windows(&anchors, &awake_spans) {
         let mut s = Session {
             start: a,
             end: b,
@@ -2044,6 +2078,64 @@ mod tests {
             Ok(())
         })
         .unwrap();
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// 半夜起床两小时再睡回去：手表把这一晚拆成两段 `sleep` 锚点，中间是
+    /// 一条长 `awake` 分期。节律图照画不误，但分期构成只按锚点窗口取清醒，
+    /// 结果图上两小时、下面写十四分钟。锚点必须跨清醒空档并成一场。
+    #[test]
+    fn rebuild_sleep_sessions_merges_sleep_windows_across_long_awake() {
+        let _guard = store::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let path = std::env::temp_dir().join(format!(
+            "vitaloop-watch-sleep-long-awake-{}.db",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        store::open(path.to_str().unwrap()).unwrap();
+
+        // 12/18 22:21 上床 → 12/19 06:32 起床，02:16–04:28 完全清醒。
+        let day_start = Local
+            .with_ymd_and_hms(2026, 12, 19, 0, 0, 0)
+            .single()
+            .unwrap()
+            .timestamp_millis();
+        let base = day_start - (2 * 3_600 + 21 * 60) * 1_000;
+        let at = |min: i64| base + min * 60_000;
+
+        store::with_conn(|conn| {
+            for (start, end, stage) in [
+                (at(0), at(235), "sleep"),
+                (at(367), at(491), "sleep"),
+                (at(0), at(120), "light"),
+                (at(120), at(160), "deep"),
+                (at(160), at(174), "awake"),
+                (at(174), at(200), "rem"),
+                (at(200), at(235), "light"),
+                (at(235), at(367), "awake"),
+                (at(367), at(430), "light"),
+                (at(430), at(460), "rem"),
+                (at(460), at(491), "deep"),
+            ] {
+                conn.execute(
+                    "INSERT INTO sleep_stages(start_ms, end_ms, stage, source)
+                     VALUES(?1, ?2, ?3, 'watch')",
+                    params![start, end, stage],
+                )?;
+            }
+            rebuild_sleep_sessions(conn)
+        })
+        .unwrap();
+
+        let day = local_day(at(491));
+        let summary = store::sleep_summary(day).unwrap().expect("睡眠摘要");
+        assert_eq!(
+            summary.awake_minutes, 146,
+            "跨锚点空档的长清醒要算进分期构成：{}",
+            summary.awake_minutes
+        );
+        assert_eq!(summary.total_minutes, 359);
 
         let _ = std::fs::remove_file(&path);
     }

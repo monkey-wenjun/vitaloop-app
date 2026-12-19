@@ -10,7 +10,7 @@ use crate::readiness;
 
 static DB: OnceLock<Mutex<Option<Connection>>> = OnceLock::new();
 
-pub const DB_VERSION: i64 = 15;
+pub const DB_VERSION: i64 = 16;
 
 fn cell() -> &'static Mutex<Option<Connection>> {
     DB.get_or_init(|| Mutex::new(None))
@@ -705,6 +705,11 @@ CREATE TABLE IF NOT EXISTS sync_changelog(
             AltitudeMode::Verify
         };
         normalize_watch_altitude_units(conn, previous_version > 0, mode)?;
+    }
+    if previous_version < 16 {
+        // v16：半夜长时间清醒不再把一晚拆成两场，那段清醒之前既不算睡眠也不算
+        // 清醒（节律图两小时、分期构成十四分钟）。重跑一遍历史会话。
+        crate::watch::rebuild_sleep_sessions(conn)?;
     }
     backfill_sleep_stage_minutes(conn)?;
     // 旧版 maxMET 是 1e5 定点（899398 = 8.99）。早期导入把原值直接落库，
